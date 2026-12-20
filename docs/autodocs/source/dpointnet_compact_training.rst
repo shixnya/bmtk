@@ -163,6 +163,12 @@ gathers each edge's credit from a pair-major table, with lanes sharing an edge a
 batch 4. Prefer the standard layout, or neuron partitioning across GPUs, whenever
 the network fits.
 
+The compact forward is not bitwise deterministic: float atomic additions into the
+per-target sums run in a varying order, and a recurrent spiking network amplifies the
+rounding differences. Three whole-cortex 1500-step forwards from identical state and
+noise differed by 0.3-0.5% in total spikes, so compare compact runs statistically
+rather than by exact replay.
+
 Implementation notes
 --------------------
 
