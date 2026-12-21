@@ -5,6 +5,7 @@ from pathlib import Path
 import pandas as pd
 import numpy as np
 import h5py
+from h5py._objects import phil as _h5py_lock
 
 from bmtk.utils.sonata.utils import add_hdf5_magic, add_hdf5_version
 from ._options import normalize_sonata_compression
@@ -38,7 +39,11 @@ def _write_edges(dataset, offset, values, compression, pool):
         return begin, zlib.compress(block.tobytes(), level)
 
     for begin, data in pool.map(deflate, range(0, length, size)):
-        dataset.id.write_direct_chunk((offset + begin,), data, 0)
+        # h5py's write_direct_chunk releases the GIL without taking h5py's global lock, so another
+        # thread (e.g. a GC finalizer of an h5py object) could enter a non-thread-safe HDF5 build
+        # concurrently. Hold the lock only around the write, never while waiting for the pool.
+        with _h5py_lock:
+            dataset.id.write_direct_chunk((offset + begin,), data, 0)
 
 
 class ModelWeights:

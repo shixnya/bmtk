@@ -253,3 +253,33 @@ def test_streamed_export_writes_file_order_edges(tmp_path, monkeypatch, compress
             assert group["0/syn_weight"].compression == expected
             if compression == 3:
                 assert group["0/syn_weight"].compression_opts == 3
+
+
+def test_direct_chunk_writes_hold_the_h5py_lock():
+    """h5py's write_direct_chunk releases the GIL without h5py's global lock; with a
+    non-thread-safe HDF5 build, a concurrent HDF5 call (e.g. an h5py finalizer run by the GC in a
+    deflate thread) corrupts HDF5 state. The export must hold the lock around each direct write."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from h5py._objects import phil
+    from bmtk.simulator.dpointnet.weights import _write_edges
+
+    held = []
+
+    def probe():
+        acquired = phil.acquire(False)
+        if acquired:
+            phil.release()
+        held.append(not acquired)
+
+    def write_direct_chunk(offsets, data, filter_mask):
+        thread = threading.Thread(target=probe)
+        thread.start()
+        thread.join()
+
+    dataset = SimpleNamespace(chunks=(4,), shape=(10,), dtype=np.int64, fillvalue=0, shuffle=False,
+                              fletcher32=False, scaleoffset=None,
+                              id=SimpleNamespace(write_direct_chunk=write_direct_chunk))
+    with ThreadPoolExecutor(2) as pool:
+        _write_edges(dataset, 0, np.arange(10), "gzip", pool)
+    assert held == [True, True, True]
